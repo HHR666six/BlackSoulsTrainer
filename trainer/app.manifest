@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <assemblyIdentity version="1.0.0.0" name="BlackSoulsTrainer.app"/>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <!--
+    注意：此处不写 dpiAware/dpiAwareness。
+    DPI 模式统一由项目属性 <ApplicationHighDpiMode> 控制，
+    经 ApplicationConfiguration.Initialize() 调用 SetHighDpiMode 生效。
+    两处同时配置会触发 WFAC010 警告，且行为不确定。
+  -->
+</assembly>

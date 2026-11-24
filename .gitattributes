@@ -1,0 +1,2 @@
+# Preserve bytes checked by the legacy installation manifest.
+trainer/** -text
