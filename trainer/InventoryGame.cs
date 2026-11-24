@@ -12,6 +12,7 @@ internal sealed class InventoryGame
     private const int ResultTimeoutMs = 15000;
     private const int RequestLifetimeSeconds = 12;
     private const int RestoreWindow = 9;
+    private const string StageMarker = ".BlackSoulsTrainer.inventory";
 
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
@@ -47,10 +48,13 @@ internal sealed class InventoryGame
 
     internal static InventoryGame Start(string gameDirectory, string? stagingRoot = null)
     {
-        gameDirectory = Path.GetFullPath(gameDirectory);
-        if (!GameMemory.IsFirstGame(gameDirectory))
+        gameDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(gameDirectory));
+        if (IsStage(gameDirectory) || !GameMemory.IsFirstGame(gameDirectory))
             throw new InvalidDataException("请选择初代 BLACK SOULS 的游戏目录");
-        stagingRoot = Path.GetFullPath(stagingRoot ?? Path.Combine(Path.GetTempPath(), "BlackSoulsTrainer"));
+        if (!RgssRuntime.IsSupportedLibrary(Path.Combine(gameDirectory, "System", "RGSS300.dll")))
+            throw new InvalidOperationException("此 RGSS300.dll 版本尚未适配");
+        stagingRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(stagingRoot ??
+            Path.Combine(Path.GetTempPath(), "BlackSoulsTrainer")));
         using var launchLock = new Mutex(false, @"Local\BlackSoulsTrainer.InventoryGame");
         try
         {
@@ -76,8 +80,11 @@ internal sealed class InventoryGame
         Directory.CreateDirectory(stagingRoot);
         if (File.GetAttributes(stagingRoot).HasFlag(FileAttributes.ReparsePoint))
             throw new IOException("游戏临时目录不能是链接");
+        foreach (string old in Directory.EnumerateDirectories(stagingRoot)) DeleteStage(old);
         string stage = Path.Combine(stagingRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stage);
+        File.WriteAllText(Path.Combine(stage, StageMarker), "BlackSoulsTrainer inventory stage");
+        Process? process = null;
         try
         {
             string exe = Path.Combine(stage, "Game.exe");
@@ -94,14 +101,15 @@ internal sealed class InventoryGame
             var info = new ProcessStartInfo(exe) { WorkingDirectory = stage, UseShellExecute = false };
             info.Environment["BS1_TRAINER_GAME_DIRECTORY"] = gameDirectory;
             info.Environment["BS1_TRAINER_INVENTORY_DIRECTORY"] = stage;
-            var process = Process.Start(info) ?? throw new InvalidOperationException("游戏启动失败");
-            process.Exited += (_, _) => DeleteStage(stage);
+            process = Process.Start(info) ?? throw new InvalidOperationException("游戏启动失败");
+            process.Exited += (_, _) => Task.Run(() => DeleteStage(stage, retry: true));
             process.EnableRaisingEvents = true;
             return new InventoryGame(process, stage);
         }
         catch
         {
-            DeleteStage(stage);
+            if (process is null) DeleteStage(stage);
+            else process.Dispose();
             throw;
         }
     }
@@ -123,13 +131,14 @@ internal sealed class InventoryGame
                 try
                 {
                     string? path = process.MainModule?.FileName;
-                    if (string.Equals(path, Path.Combine(original, "Game.exe"), StringComparison.OrdinalIgnoreCase) ||
+                    if (path is null || string.Equals(path, Path.Combine(original, "Game.exe"), StringComparison.OrdinalIgnoreCase) ||
                         path?.StartsWith(stagingRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) == true)
                         return true;
                 }
                 catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
                 {
                     ErrorLog.Write("检查游戏进程", exception);
+                    return true;
                 }
             }
             return false;
@@ -140,23 +149,36 @@ internal sealed class InventoryGame
         }
     }
 
-    private static void DeleteStage(string path)
+    private static bool IsStage(string path) =>
+        Guid.TryParseExact(Path.GetFileName(path), "N", out _) && File.Exists(Path.Combine(path, StageMarker));
+
+    private static void DeleteStage(string path, bool retry = false)
     {
-        try
+        string marker = Path.Combine(path, StageMarker);
+        int attempts = retry ? 5 : 1;
+        for (int attempt = 1; attempt <= attempts; attempt++)
         {
-            if (!Directory.Exists(path) || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) return;
-            var system = Path.Combine(path, "System");
-            if (Directory.Exists(system) && !File.GetAttributes(system).HasFlag(FileAttributes.ReparsePoint))
+            try
             {
-                File.Delete(Path.Combine(system, "RGSS300.dll"));
-                Directory.Delete(system);
+                if (!IsStage(path) || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) return;
+                var system = Path.Combine(path, "System");
+                if (Directory.Exists(system) && !File.GetAttributes(system).HasFlag(FileAttributes.ReparsePoint))
+                {
+                    File.Delete(Path.Combine(system, "RGSS300.dll"));
+                    Directory.Delete(system);
+                }
+                foreach (string file in Directory.EnumerateFiles(path))
+                    if (!string.Equals(file, marker, StringComparison.OrdinalIgnoreCase)) File.Delete(file);
+                if (Directory.EnumerateDirectories(path).Any()) return;
+                File.Delete(marker);
+                Directory.Delete(path);
+                return;
             }
-            foreach (string file in Directory.EnumerateFiles(path)) File.Delete(file);
-            Directory.Delete(path);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            ErrorLog.Write("清理游戏临时目录", exception);
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                if (attempt == attempts) ErrorLog.Write("清理游戏临时目录", exception);
+                else Thread.Sleep(200);
+            }
         }
     }
 

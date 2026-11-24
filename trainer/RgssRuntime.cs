@@ -42,11 +42,15 @@ internal sealed class RgssRuntime(IGameMemory memory, long moduleBase)
     {
         if (!module.ModuleName.Equals("RGSS300.dll", StringComparison.OrdinalIgnoreCase))
             return 0;
+        return IsSupportedLibrary(module.FileName) ? module.BaseAddress.ToInt64() : 0;
+    }
 
-        using var file = File.OpenRead(module.FileName);
+    internal static bool IsSupportedLibrary(string path)
+    {
+        if (!File.Exists(path)) return false;
+        using var file = File.OpenRead(path);
         return Convert.ToHexString(SHA256.HashData(file)) ==
-            "B9BE93AFB4D6BE8059F1DB7B04A7DEA275CE865C517974C2F3D942F108D941BD"
-            ? module.BaseAddress.ToInt64() : 0;
+            "B9BE93AFB4D6BE8059F1DB7B04A7DEA275CE865C517974C2F3D942F108D941BD";
     }
 
     internal static bool Pointer(long value) => value is >= 0x10000 and <= 0x7FFFFFFC && (value & 3) == 0;
